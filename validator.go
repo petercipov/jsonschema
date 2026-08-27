@@ -13,6 +13,16 @@ import (
 	"golang.org/x/text/message"
 )
 
+// maxNumberTokenLen bounds the character length of a JSON number token that
+// numValidate will convert to a big.Rat. big.Rat parsing cost is superlinear in
+// the digit count, so an oversized attacker-controlled token can force
+// avoidable CPU/allocation work on any endpoint validating numeric keywords
+// (minimum/maximum/multipleOf). The limit is far larger than any real-world
+// number (the largest IEEE-754 double is ~309 digits; RFC 8259 sets no bound
+// but practical numbers are tiny by comparison), so legitimate input is
+// unaffected. See issue #261.
+const maxNumberTokenLen = 4096
+
 func (sch *Schema) Validate(v any) error {
 	var limit *errorLimit
 	if sch.maxErrors > 0 {
@@ -580,6 +590,19 @@ func (vd *validator) numValidate(v any) {
 	if s.Minimum == nil && s.Maximum == nil &&
 		s.ExclusiveMinimum == nil && s.ExclusiveMaximum == nil &&
 		s.MultipleOf == nil {
+		return
+	}
+	// Guard against unbounded big.Rat work: a numeric keyword forces the
+	// attacker-controlled token to be parsed into an arbitrary-precision
+	// big.Rat, whose cost is superlinear in the number of digits. A json.Number
+	// preserves the original token text (via UseNumber), so an oversized token
+	// (e.g. "0.111...1" with 100k+ digits) can be sent to any endpoint that
+	// validates against minimum/maximum/multipleOf and forces avoidable CPU and
+	// allocation work. Reject tokens longer than a generous limit before the
+	// conversion; the limit is far above any real-world number, so legitimate
+	// input is unaffected. See issue #261.
+	if token, ok := v.(json.Number); ok && len(token) > maxNumberTokenLen {
+		vd.addError(&kind.InvalidNumberLength{Len: len(token), Limit: maxNumberTokenLen})
 		return
 	}
 	num, ok := new(big.Rat).SetString(fmt.Sprintf("%v", v))
