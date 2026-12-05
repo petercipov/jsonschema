@@ -117,13 +117,13 @@ func (vd *validator) validate() (*uneval, error) {
 		if *s.Bool {
 			return vd.uneval, nil
 		} else {
-			return nil, vd.error(&kind.FalseSchema{})
+			return nil, vd.leafError(&kind.FalseSchema{})
 		}
 	}
 
 	// check cycle --
 	if scp := vd.scp.checkCycle(); scp != nil {
-		return nil, vd.error(&kind.RefCycle{
+		return nil, vd.leafError(&kind.RefCycle{
 			URL:              s.Location,
 			KeywordLocation1: vd.scp.kwLoc(),
 			KeywordLocation2: scp.kwLoc(),
@@ -132,14 +132,14 @@ func (vd *validator) validate() (*uneval, error) {
 
 	t := typeOf(v)
 	if t == invalidType {
-		return nil, vd.error(&kind.InvalidJsonValue{Value: v})
+		return nil, vd.leafError(&kind.InvalidJsonValue{Value: v})
 	}
 
 	// type --
 	if s.Types != nil && !s.Types.IsEmpty() {
 		matched := s.Types.contains(t) || (s.Types.contains(integerType) && t == numberType && isInteger(v))
 		if !matched {
-			return nil, vd.error(&kind.Type{Got: t.String(), Want: s.Types.ToStrings()})
+			return nil, vd.leafError(&kind.Type{Got: t.String(), Want: s.Types.ToStrings()})
 		}
 	}
 
@@ -147,9 +147,9 @@ func (vd *validator) validate() (*uneval, error) {
 	if s.Const != nil {
 		ok, k := equals(v, *s.Const)
 		if k != nil {
-			return nil, vd.error(k)
+			return nil, vd.leafError(k)
 		} else if !ok {
-			return nil, vd.error(&kind.Const{Got: v, Want: *s.Const})
+			return nil, vd.leafError(&kind.Const{Got: v, Want: *s.Const})
 		}
 	}
 
@@ -161,7 +161,7 @@ func (vd *validator) validate() (*uneval, error) {
 			for _, item := range s.Enum.Values {
 				ok, k := equals(v, item)
 				if k != nil {
-					return nil, vd.error(k)
+					return nil, vd.leafError(k)
 				} else if ok {
 					matched = true
 					break
@@ -169,7 +169,7 @@ func (vd *validator) validate() (*uneval, error) {
 			}
 		}
 		if !matched {
-			return nil, vd.error(&kind.Enum{Got: v, Want: s.Enum.Values})
+			return nil, vd.leafError(&kind.Enum{Got: v, Want: s.Enum.Values})
 		}
 	}
 
@@ -182,7 +182,7 @@ func (vd *validator) validate() (*uneval, error) {
 			err = s.Format.Validate(v)
 		}
 		if err != nil {
-			return nil, vd.error(&kind.Format{Got: v, Want: s.Format.Name, Err: err})
+			return nil, vd.leafError(&kind.Format{Got: v, Want: s.Format.Name, Err: err})
 		}
 	}
 
@@ -911,11 +911,19 @@ func (vd *validator) stopped() bool {
 	return len(vd.errors) > 0 && (vd.boolResult || vd.limit.reached())
 }
 
+// leafError builds an error that names a broken rule itself, rather than
+// grouping others, and counts it towards the check's limit.
+func (vd *validator) leafError(kind ErrorKind) *ValidationError {
+	if !vd.boolResult {
+		vd.limit.count()
+	}
+	return vd.error(kind)
+}
+
 func (vd *validator) error(kind ErrorKind) *ValidationError {
 	if vd.boolResult {
 		return &ValidationError{}
 	}
-	vd.limit.count()
 	return &ValidationError{
 		SchemaURL:        vd.sch.Location,
 		InstanceLocation: vd.instanceLocation(),
@@ -931,7 +939,7 @@ func (vd *validator) addErr(err error) {
 }
 
 func (vd *validator) addError(kind ErrorKind) {
-	vd.errors = append(vd.errors, vd.error(kind))
+	vd.errors = append(vd.errors, vd.leafError(kind))
 }
 
 func (vd *validator) addErrors(errors []*ValidationError, kind ErrorKind) {
