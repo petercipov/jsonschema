@@ -40,6 +40,12 @@ func leaves(err error) int {
 	return count(err.(*jsonschema.ValidationError))
 }
 
+// upTo is the error of ValidateUpTo alone.
+func upTo(sch *jsonschema.Schema, v any, maxErrors int) error {
+	_, err := sch.ValidateUpTo(v, maxErrors)
+	return err
+}
+
 func manyStrings(n int) []any {
 	items := make([]any, n)
 	for i := range items {
@@ -55,7 +61,7 @@ func TestValidateUpToStopsCollectingErrorsNearTheLimit(t *testing.T) {
 	if got := leaves(sch.Validate(items)); got != 10000 {
 		t.Fatalf("Validate found %d errors, want all 10000", got)
 	}
-	got := leaves(sch.ValidateUpTo(items, 100))
+	got := leaves(upTo(sch, items, 100))
 	if got < 100 || got > 110 {
 		t.Fatalf("ValidateUpTo(100) found %d errors, want about 100", got)
 	}
@@ -73,7 +79,7 @@ func TestValidateUpToCountsOnlyErrorsThatNameABrokenRule(t *testing.T) {
 	for i := range items {
 		items[i] = map[string]any{}
 	}
-	got := leaves(sch.ValidateUpTo(items, 100))
+	got := leaves(upTo(sch, items, 100))
 	if got < 100 || got > 110 {
 		t.Fatalf("ValidateUpTo(100) found %d errors, want about 100", got)
 	}
@@ -81,7 +87,8 @@ func TestValidateUpToCountsOnlyErrorsThatNameABrokenRule(t *testing.T) {
 
 func TestValidateUpToKeepsTheFirstErrorsInOrder(t *testing.T) {
 	sch := compileUpTo(t, `{"type": "array", "items": {"type": "integer"}}`)
-	err := sch.ValidateUpTo(manyStrings(1000), 10).(*jsonschema.ValidationError)
+	_, verr := sch.ValidateUpTo(manyStrings(1000), 10)
+	err := verr.(*jsonschema.ValidationError)
 	first := err.Causes[0]
 	for len(first.Causes) > 0 {
 		first = first.Causes[0]
@@ -101,7 +108,7 @@ func TestValidateUpToLimitsErrorsInObjectsAndNestedChecks(t *testing.T) {
 	for _, name := range []string{"aa", "bb", "cc", "dd", "ee"} {
 		obj[name] = manyStrings(1000)
 	}
-	if got := leaves(sch.ValidateUpTo(obj, 50)); got > 60 {
+	if got := leaves(upTo(sch, obj, 50)); got > 60 {
 		t.Fatalf("ValidateUpTo(50) found %d errors, want about 50", got)
 	}
 }
@@ -112,14 +119,14 @@ func TestValidateUpToLimitsErrorsOfUnevaluatedItems(t *testing.T) {
 		"prefixItems": [{"type": "string"}],
 		"unevaluatedItems": {"type": "integer"}
 	}`)
-	if got := leaves(sch.ValidateUpTo(manyStrings(1000), 20)); got > 30 {
+	if got := leaves(upTo(sch, manyStrings(1000), 20)); got > 30 {
 		t.Fatalf("ValidateUpTo(20) found %d errors, want about 20", got)
 	}
 }
 
 func TestValidateUpToLimitsErrorsKeptByContains(t *testing.T) {
 	sch := compileUpTo(t, `{"contains": {"type": "integer"}}`)
-	if got := leaves(sch.ValidateUpTo(manyStrings(1000), 20)); got > 30 {
+	if got := leaves(upTo(sch, manyStrings(1000), 20)); got > 30 {
 		t.Fatalf("ValidateUpTo(20) found %d errors, want about 20", got)
 	}
 }
@@ -159,8 +166,8 @@ func TestValidateUpToNeverChangesTheVerdict(t *testing.T) {
 			sch := compileUpTo(t, tc.schema)
 			want := sch.Validate(tc.value) == nil
 			for _, limit := range []int{1, 10, 100} {
-				if got := sch.ValidateUpTo(tc.value, limit) == nil; got != want {
-					t.Fatalf("ValidateUpTo(%d) valid=%v, Validate valid=%v", limit, got, want)
+				if _, err := sch.ValidateUpTo(tc.value, limit); (err == nil) != want {
+					t.Fatalf("ValidateUpTo(%d) valid=%v, Validate valid=%v", limit, err == nil, want)
 				}
 			}
 		})
@@ -169,7 +176,20 @@ func TestValidateUpToNeverChangesTheVerdict(t *testing.T) {
 
 func TestValidateUpToWithNoLimitFindsEveryError(t *testing.T) {
 	sch := compileUpTo(t, `{"items": {"type": "integer"}}`)
-	if got := leaves(sch.ValidateUpTo(manyStrings(300), 0)); got != 300 {
+	if got := leaves(upTo(sch, manyStrings(300), 0)); got != 300 {
 		t.Fatalf("ValidateUpTo(0) found %d errors, want all 300", got)
+	}
+}
+
+func TestValidateUpToSaysWhenTheLimitWasReached(t *testing.T) {
+	sch := compileUpTo(t, `{"items": {"type": "integer"}}`)
+	if reached, _ := sch.ValidateUpTo(manyStrings(20), 20); !reached {
+		t.Fatal("20 errors with a limit of 20: reached is false, want true")
+	}
+	if reached, _ := sch.ValidateUpTo(manyStrings(19), 20); reached {
+		t.Fatal("19 errors with a limit of 20: reached is true, want false")
+	}
+	if reached, _ := sch.ValidateUpTo(manyStrings(300), 0); reached {
+		t.Fatal("no limit: reached is true, want false")
 	}
 }

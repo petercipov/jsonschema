@@ -18,19 +18,23 @@ func (sch *Schema) Validate(v any) error {
 }
 
 // ValidateUpTo is Validate that stops collecting errors near maxErrors.
-// Once maxErrors errors are built, each part of the check that has
-// already failed stops at its next step, so the error tree stays small
-// however many values in v are wrong. A part that has not failed yet still
-// runs to its end, so whether v is valid, and which anyOf or oneOf branch
-// passes, is always the same as with Validate. The tree may hold a few more
-// than maxErrors errors, from the parts still running when it was reached.
-// A maxErrors of 0 or less sets no limit.
-func (sch *Schema) ValidateUpTo(v any, maxErrors int) error {
+// Once maxErrors errors that name a broken rule are built, each part of
+// the check that has already failed stops at its next step, so the error
+// tree stays small however many values in v are wrong. A part that has not
+// failed yet still runs to its end, so whether v is valid, and which anyOf
+// or oneOf branch passes, is always the same as with Validate. The tree may
+// hold a few more than maxErrors errors, from the parts still running when
+// it was reached. reached says the limit was reached, so the tree may hold
+// only the first errors: errors built and then dropped, such as those of an
+// anyOf branch that failed beside one that passed, count too. A maxErrors
+// of 0 or less sets no limit.
+func (sch *Schema) ValidateUpTo(v any, maxErrors int) (reached bool, err error) {
 	var limit *errorLimit
 	if maxErrors > 0 {
 		limit = &errorLimit{max: maxErrors}
 	}
-	return sch.validate(v, nil, nil, nil, false, nil, limit)
+	err = sch.validate(v, nil, nil, nil, false, nil, limit)
+	return limit.reached(), err
 }
 
 // errorLimit counts the errors built in one check, across every validator
