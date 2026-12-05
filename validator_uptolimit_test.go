@@ -61,6 +61,24 @@ func TestValidateUpToStopsCollectingErrorsNearTheLimit(t *testing.T) {
 	}
 }
 
+// The limit counts the errors that name a broken rule, not those that only
+// group others, such as the one a $ref adds around its target's errors.
+func TestValidateUpToCountsOnlyErrorsThatNameABrokenRule(t *testing.T) {
+	sch := compileUpTo(t, `{
+		"type": "array",
+		"items": {"$ref": "#/$defs/line"},
+		"$defs": {"line": {"type": "object", "required": ["sku"]}}
+	}`)
+	items := make([]any, 1000)
+	for i := range items {
+		items[i] = map[string]any{}
+	}
+	got := leaves(sch.ValidateUpTo(items, 100))
+	if got < 100 || got > 110 {
+		t.Fatalf("ValidateUpTo(100) found %d errors, want about 100", got)
+	}
+}
+
 func TestValidateUpToKeepsTheFirstErrorsInOrder(t *testing.T) {
 	sch := compileUpTo(t, `{"type": "array", "items": {"type": "integer"}}`)
 	err := sch.ValidateUpTo(manyStrings(1000), 10).(*jsonschema.ValidationError)
