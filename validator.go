@@ -14,10 +14,45 @@ import (
 )
 
 func (sch *Schema) Validate(v any) error {
-	return sch.validate(v, nil, nil, nil, false, nil)
+	return sch.validate(v, nil, nil, nil, false, nil, nil)
 }
 
-func (sch *Schema) validate(v any, regexpEngine RegexpEngine, meta *Schema, resources map[jsonPointer]*resource, assertVocabs bool, vocabularies map[string]*Vocabulary) error {
+// ValidateUpTo is Validate that stops collecting errors near maxErrors.
+// Once maxErrors errors are built, each part of the check that has
+// already failed stops at its next step, so the error tree stays small
+// however many values in v are wrong. A part that has not failed yet still
+// runs to its end, so whether v is valid, and which anyOf or oneOf branch
+// passes, is always the same as with Validate. The tree may hold a few more
+// than maxErrors errors, from the parts still running when it was reached.
+// A maxErrors of 0 or less sets no limit.
+func (sch *Schema) ValidateUpTo(v any, maxErrors int) error {
+	var limit *errorLimit
+	if maxErrors > 0 {
+		limit = &errorLimit{max: maxErrors}
+	}
+	return sch.validate(v, nil, nil, nil, false, nil, limit)
+}
+
+// errorLimit counts the errors built in one check, across every validator
+// of that check.
+type errorLimit struct {
+	max   int
+	built int
+}
+
+// reached tells whether the check has built its maximum of errors. A nil
+// limit is never reached.
+func (l *errorLimit) reached() bool {
+	return l != nil && l.built >= l.max
+}
+
+func (l *errorLimit) count() {
+	if l != nil {
+		l.built++
+	}
+}
+
+func (sch *Schema) validate(v any, regexpEngine RegexpEngine, meta *Schema, resources map[jsonPointer]*resource, assertVocabs bool, vocabularies map[string]*Vocabulary, limit *errorLimit) error {
 	vd := validator{
 		v:            v,
 		vloc:         make([]string, 0, 8),
@@ -31,6 +66,7 @@ func (sch *Schema) validate(v any, regexpEngine RegexpEngine, meta *Schema, reso
 		resources:    resources,
 		assertVocabs: assertVocabs,
 		vocabularies: vocabularies,
+		limit:        limit,
 	}
 	if _, err := vd.validate(); err != nil {
 		verr := err.(*ValidationError)
@@ -60,6 +96,7 @@ type validator struct {
 	errors       []*ValidationError
 	boolResult   bool // is interested to know valid or not (but not actuall error)
 	regexpEngine RegexpEngine
+	limit        *errorLimit // nil when the check collects every error
 
 	// meta validation
 	meta         *Schema                   // set only when validating with metaschema
@@ -169,7 +206,7 @@ func (vd *validator) validate() (*uneval, error) {
 		vd.numValidate(v)
 	}
 
-	if len(vd.errors) == 0 || !vd.boolResult {
+	if !vd.stopped() {
 		if s.DraftVersion >= 2019 {
 			vd.validateRefs()
 		}
@@ -220,7 +257,7 @@ func (vd *validator) objValidate(obj map[string]any) {
 		}
 	}
 
-	if vd.boolResult && len(vd.errors) > 0 {
+	if vd.stopped() {
 		return
 	}
 
@@ -240,7 +277,7 @@ func (vd *validator) objValidate(obj map[string]any) {
 
 	var additionalPros []string
 	for pname, pvalue := range obj {
-		if vd.boolResult && len(vd.errors) > 0 {
+		if vd.stopped() {
 			return
 		}
 		evaluated := false
@@ -286,13 +323,16 @@ func (vd *validator) objValidate(obj map[string]any) {
 	// propertyNames --
 	if s.PropertyNames != nil {
 		for pname := range obj {
+			if vd.stopped() {
+				return
+			}
 			sch, meta, resources := s.PropertyNames, vd.meta, vd.resources
 			res := vd.metaResource(sch)
 			if res != nil {
 				meta = res.dialect.getSchema(vd.assertVocabs, vd.vocabularies)
 				sch = meta
 			}
-			if err := sch.validate(pname, vd.regexpEngine, meta, resources, vd.assertVocabs, vd.vocabularies); err != nil {
+			if err := sch.validate(pname, vd.regexpEngine, meta, resources, vd.assertVocabs, vd.vocabularies, vd.limit); err != nil {
 				verr := err.(*ValidationError)
 				verr.InstanceLocation = vd.vloc
 				verr.SchemaURL = s.PropertyNames.Location
@@ -357,12 +397,18 @@ func (vd *validator) arrValidate(arr []any) {
 		switch items := s.Items.(type) {
 		case *Schema:
 			for i, item := range arr {
+				if vd.stopped() {
+					return
+				}
 				vd.addErr(vd.validateVal(items, item, strconv.Itoa(i)))
 			}
 			evaluated = len(arr)
 		case []*Schema:
 			min := minInt(len(arr), len(items))
 			for i, item := range arr[:min] {
+				if vd.stopped() {
+					return
+				}
 				vd.addErr(vd.validateVal(items[i], item, strconv.Itoa(i)))
 			}
 			evaluated = min
@@ -377,6 +423,9 @@ func (vd *validator) arrValidate(arr []any) {
 				}
 			case *Schema:
 				for i, item := range arr[evaluated:] {
+					if vd.stopped() {
+						return
+					}
 					vd.addErr(vd.validateVal(additional, item, strconv.Itoa(evaluated+i)))
 				}
 			}
@@ -386,12 +435,18 @@ func (vd *validator) arrValidate(arr []any) {
 
 		// prefixItems --
 		for i, item := range arr[:evaluated] {
+			if vd.stopped() {
+				return
+			}
 			vd.addErr(vd.validateVal(s.PrefixItems[i], item, strconv.Itoa(i)))
 		}
 
 		// items2020 --
 		if s.Items2020 != nil {
 			for i, item := range arr[evaluated:] {
+				if vd.stopped() {
+					return
+				}
 				vd.addErr(vd.validateVal(s.Items2020, item, strconv.Itoa(evaluated+i)))
 			}
 		}
@@ -404,7 +459,11 @@ func (vd *validator) arrValidate(arr []any) {
 
 		for i, item := range arr {
 			if err := vd.validateVal(s.Contains, item, strconv.Itoa(i)); err != nil {
-				errors = append(errors, err.(*ValidationError))
+				// Past the limit the misses are still counted, through
+				// matched, but no longer kept.
+				if !vd.limit.reached() {
+					errors = append(errors, err.(*ValidationError))
+				}
 			} else {
 				matched = append(matched, i)
 				if s.DraftVersion >= 2020 {
@@ -506,7 +565,7 @@ func (vd *validator) strValidate(str string) {
 			meta = res.dialect.getSchema(vd.assertVocabs, vd.vocabularies)
 			sch = meta
 		}
-		if err = sch.validate(*deserialized, vd.regexpEngine, meta, resources, vd.assertVocabs, vd.vocabularies); err != nil {
+		if err = sch.validate(*deserialized, vd.regexpEngine, meta, resources, vd.assertVocabs, vd.vocabularies, vd.limit); err != nil {
 			verr := err.(*ValidationError)
 			verr.InstanceLocation = vd.vloc
 			verr.SchemaURL = s.Location
@@ -574,7 +633,7 @@ func (vd *validator) condValidate() {
 		for _, sch := range s.AllOf {
 			if err := vd.validateSelf(sch, "", false); err != nil {
 				errors = append(errors, err.(*ValidationError))
-				if vd.boolResult {
+				if vd.boolResult || vd.limit.reached() {
 					break
 				}
 			}
@@ -645,6 +704,9 @@ func (vd *validator) unevalValidate() {
 	// unevaluatedProperties
 	if obj, ok := vd.v.(map[string]any); ok && s.UnevaluatedProperties != nil {
 		for pname := range vd.uneval.props {
+			if vd.stopped() {
+				return
+			}
 			if pvalue, ok := obj[pname]; ok {
 				vd.addErr(vd.validateVal(s.UnevaluatedProperties, pvalue, pname))
 			}
@@ -655,6 +717,9 @@ func (vd *validator) unevalValidate() {
 	// unevaluatedItems
 	if arr, ok := vd.v.([]any); ok && s.UnevaluatedItems != nil {
 		for i := range vd.uneval.items {
+			if vd.stopped() {
+				return
+			}
 			vd.addErr(vd.validateVal(s.UnevaluatedItems, arr[i], strconv.Itoa(i)))
 		}
 		vd.uneval.items = nil
@@ -680,6 +745,7 @@ func (vd *validator) validateSelf(sch *Schema, refKw string, boolResult bool) er
 		resources:    vd.resources,
 		assertVocabs: vd.assertVocabs,
 		vocabularies: vd.vocabularies,
+		limit:        vd.limit,
 	}
 	subvd.handleMeta()
 	uneval, err := subvd.validate()
@@ -708,6 +774,7 @@ func (vd *validator) validateVal(sch *Schema, v any, vtok string) error {
 		resources:    vd.resources,
 		assertVocabs: vd.assertVocabs,
 		vocabularies: vd.vocabularies,
+		limit:        vd.limit,
 	}
 	subvd.handleMeta()
 	_, err := subvd.validate()
@@ -733,6 +800,7 @@ func (vd *validator) validateValue(sch *Schema, v any, vpath []string) error {
 		resources:    vd.resources,
 		assertVocabs: vd.assertVocabs,
 		vocabularies: vd.vocabularies,
+		limit:        vd.limit,
 	}
 	subvd.handleMeta()
 	_, err := subvd.validate()
@@ -832,10 +900,19 @@ func (vd *validator) instanceLocation() []string {
 	return slices.Clone(vd.vloc)
 }
 
+// stopped tells whether this validator can end early: it has failed on
+// its own, and either only the verdict is wanted or the check has built
+// its maximum of errors. Stopping a failed validator never changes the
+// verdict, since it has failed already.
+func (vd *validator) stopped() bool {
+	return len(vd.errors) > 0 && (vd.boolResult || vd.limit.reached())
+}
+
 func (vd *validator) error(kind ErrorKind) *ValidationError {
 	if vd.boolResult {
 		return &ValidationError{}
 	}
+	vd.limit.count()
 	return &ValidationError{
 		SchemaURL:        vd.sch.Location,
 		InstanceLocation: vd.instanceLocation(),
