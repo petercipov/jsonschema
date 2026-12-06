@@ -91,6 +91,10 @@ func testFile(t *testing.T, suite, fpath string, draft *jsonschema.Draft) {
 					t.Logf("basic: %s", string(basic))
 				}
 			}
+			// The tightest limit must never change the verdict.
+			if _, upToErr := sch.ValidateUpTo(test.Data, 1); (upToErr == nil) != test.Valid {
+				t.Errorf("        ValidateUpTo(1) valid: got %v, want %v", upToErr == nil, test.Valid)
+			}
 			if got := err == nil; got != test.Valid {
 				t.Errorf("        valid: got %v, want %v", got, test.Valid)
 				gsch, _ := json.Marshal(group.Schema)
