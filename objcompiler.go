@@ -3,6 +3,7 @@ package jsonschema
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 )
@@ -515,11 +516,21 @@ func (c *objCompiler) numVal(pname string) *big.Rat {
 }
 
 func (c *objCompiler) intVal(pname string) *int {
-	if n := c.numVal(pname); n != nil && n.IsInt() {
-		n := int(n.Num().Int64())
-		return &n
+	n := c.numVal(pname)
+	if n == nil || !n.IsInt() {
+		return nil
 	}
-	return nil
+	// Every keyword read here limits a length or a count. A limit past what
+	// an int holds used to wrap (2^64+1 became 1); no string, array or object
+	// can be that long, so the largest int keeps the limit's meaning.
+	i := math.MaxInt
+	switch {
+	case n.Num().IsInt64() && n.Num().Int64() >= math.MinInt && n.Num().Int64() <= math.MaxInt:
+		i = int(n.Num().Int64())
+	case n.Sign() < 0:
+		i = math.MinInt
+	}
+	return &i
 }
 
 func (c *objCompiler) objVal(pname string) map[string]any {

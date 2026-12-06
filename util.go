@@ -281,8 +281,7 @@ func isInteger(num any) bool {
 	case float64:
 		return !math.IsInf(n, 0) && !math.IsNaN(n) && n == math.Trunc(n)
 	case json.Number:
-		rat, ok := new(big.Rat).SetString(string(n))
-		return ok && rat.IsInt()
+		return isWholeNumber(string(n))
 	default:
 		rat, ok := new(big.Rat).SetString(fmt.Sprint(num))
 		return ok && rat.IsInt()
@@ -338,13 +337,13 @@ func equals(v1, v2 any) (bool, ErrorKind) {
 		if typeOf(v2) != numberType {
 			return false, nil
 		}
-		num1, ok := new(big.Rat).SetString(fmt.Sprint(v1))
-		if !ok {
-			return false, &kind.LargeNumber{Value: v1}
+		num1, k := readNumber(v1)
+		if k != nil {
+			return false, k
 		}
-		num2, ok := new(big.Rat).SetString(fmt.Sprint(v2))
-		if !ok {
-			return false, &kind.LargeNumber{Value: v2}
+		num2, k := readNumber(v2)
+		if k != nil {
+			return false, k
 		}
 		return num1.Cmp(num2) == 0, nil
 	default:
@@ -432,9 +431,9 @@ func writeHash(v any, h *maphash.Hash) ErrorKind {
 		_, _ = h.WriteString(v)
 	case json.Number, float32, float64, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		_ = h.WriteByte(5)
-		num, ok := new(big.Rat).SetString(fmt.Sprint(v))
-		if !ok {
-			return &kind.LargeNumber{Value: v}
+		num, k := readNumber(v)
+		if k != nil {
+			return k
 		}
 		_ = h.WriteByte(byte(num.Sign() + 1))
 		numBytes, denomBytes := num.Num().Bytes(), num.Denom().Bytes()
