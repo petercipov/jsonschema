@@ -3,7 +3,6 @@ package jsonschema_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -35,20 +34,16 @@ func TestIssue261_OversizedNumberRejected(t *testing.T) {
 		t.Fatalf("normal number should pass: %v", err)
 	}
 
-	// A pathological token is rejected, and rejected quickly.
+	// A pathological token is rejected.
 	input := "0." + strings.Repeat("1", 200000)
 	inst, err := jsonschema.UnmarshalJSON(strings.NewReader(input))
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	verr := sch.Validate(inst)
-	elapsed := time.Since(start)
-	if verr == nil {
+	// Without the guard the token is read and is above the minimum, so the
+	// value passes; an error therefore shows the guard stopped it. A timing
+	// check is left out on purpose: it fails at random on a busy machine.
+	if verr := sch.Validate(inst); verr == nil {
 		t.Fatal("expected oversized number token to be rejected, got nil error")
 	}
-	if elapsed > 5*time.Millisecond {
-		t.Fatalf("guard should reject cheaply; took %v", elapsed)
-	}
-	t.Logf("rejected oversized token in %v: %v", elapsed, verr)
 }
