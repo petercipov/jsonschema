@@ -36,6 +36,23 @@ func (k *DepthLimit) LocalizedString(p *message.Printer) string {
 
 // --
 
+// ErrorLimit says the check stopped collecting errors once it had built
+// Max of them, as Compiler.MaxErrors asks, so the errors before it may be
+// only the first ones.
+type ErrorLimit struct {
+	Max int
+}
+
+func (*ErrorLimit) KeywordPath() []string {
+	return nil
+}
+
+func (k *ErrorLimit) LocalizedString(p *message.Printer) string {
+	return p.Sprintf("stopped after %d errors", k.Max)
+}
+
+// --
+
 type LargeNumber struct {
 	Value any
 }

@@ -15,6 +15,7 @@ type Compiler struct {
 	mediaTypes    map[string]*MediaType
 	assertFormat  bool
 	assertContent bool
+	maxErrors     int
 }
 
 // NewCompiler create Compiler Object.
@@ -64,6 +65,28 @@ func (c *Compiler) AssertFormat() {
 // Default behavior is always disabled.
 func (c *Compiler) AssertContent() {
 	c.assertContent = true
+}
+
+// MaxErrors makes Validate stop collecting errors near n, for the schemas
+// compiled after it is set. Without it, Validate builds one error for every
+// broken rule, so a value with a great many wrong items builds a very large
+// error tree.
+//
+// Once n errors that name a broken rule are built, each part of the check
+// that has already failed stops at its next step. A part that has not
+// failed yet still runs to its end, so whether a value is valid, and which
+// anyOf or oneOf branch passes, is always the same as without the limit.
+// The tree may hold a few more than n errors, from the parts still running
+// when it was reached.
+//
+// When the limit was reached, the error Validate returns ends with a cause
+// of kind [kind.ErrorLimit], and the errors before it may be only the first
+// ones. Errors built and then dropped, such as those of an anyOf branch
+// that failed beside one that passed, count too.
+//
+// An n of 0 or less sets no limit, which is the default.
+func (c *Compiler) MaxErrors(n int) {
+	c.maxErrors = n
 }
 
 // RegisterFormat registers custom format.
@@ -216,6 +239,7 @@ func (c *Compiler) doCompile(up urlPtr) (*Schema, error) {
 func (c *Compiler) compileValue(v any, sch *Schema, r *root, q *queue) error {
 	res := r.resource(sch.up.ptr)
 	sch.DraftVersion = res.dialect.draft.version
+	sch.maxErrors = c.maxErrors
 
 	base := urlPtr{sch.up.url, res.ptr}
 	sch.resource = c.enqueue(q, base)

@@ -32,6 +32,7 @@ type Schema struct {
 	allPropsEvaluated bool
 	allItemsEvaluated bool
 	numItemsEvaluated int
+	maxErrors         int // see Compiler.MaxErrors
 
 	DraftVersion int
 	Location     string
