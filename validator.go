@@ -566,25 +566,11 @@ func (vd *validator) strValidate(str string) {
 		}
 		if err = sch.validate(*deserialized, vd.regexpEngine, meta, resources, vd.assertVocabs, vd.vocabularies, vd.limit); err != nil {
 			verr := err.(*ValidationError)
-			outer := vd.instanceLocation()
-			addOuterLocation(verr, outer)
-			verr.InstanceLocation = outer
+			verr.InstanceLocation = vd.instanceLocation()
 			verr.SchemaURL = s.Location
 			verr.ErrorKind = &kind.ContentSchema{}
 			vd.addErr(verr)
 		}
-	}
-}
-
-// addOuterLocation puts the place of a string in front of the place of
-// every error found inside the JSON the string holds. The inner check reads
-// that JSON as a value of its own, so its places start inside it; with the
-// string's place in front, a caller can tell where in the whole value each
-// mistake is.
-func addOuterLocation(e *ValidationError, outer []string) {
-	for _, c := range e.Causes {
-		c.InstanceLocation = append(slices.Clone(outer), c.InstanceLocation...)
-		addOuterLocation(c, outer)
 	}
 }
 
