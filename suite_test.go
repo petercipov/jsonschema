@@ -49,25 +49,32 @@ func testFile(t *testing.T, suite, fpath string, draft *jsonschema.Draft) {
 	for _, group := range groups {
 		t.Log(group.Description)
 
-		c := jsonschema.NewCompiler()
-		c.DefaultDraft(draft)
-		if optional {
-			c.AssertFormat()
-			c.AssertContent()
-		}
-		loader := jsonschema.SchemeURLLoader{
-			"file": jsonschema.FileLoader{},
-			"http": suiteRemotes(suite),
-		}
-		c.UseLoader(loader)
+		compile := func(maxErrors int) *jsonschema.Schema {
+			c := jsonschema.NewCompiler()
+			c.DefaultDraft(draft)
+			c.MaxErrors(maxErrors)
+			if optional {
+				c.AssertFormat()
+				c.AssertContent()
+			}
+			loader := jsonschema.SchemeURLLoader{
+				"file": jsonschema.FileLoader{},
+				"http": suiteRemotes(suite),
+			}
+			c.UseLoader(loader)
 
-		if err := c.AddResource(url, group.Schema); err != nil {
-			t.Fatalf("add resource failed: %v", err)
+			if err := c.AddResource(url, group.Schema); err != nil {
+				t.Fatalf("add resource failed: %v", err)
+			}
+			sch, err := c.Compile(url)
+			if err != nil {
+				t.Fatalf("schema compilation failed: %v", err)
+			}
+			return sch
 		}
-		sch, err := c.Compile(url)
-		if err != nil {
-			t.Fatalf("schema compilation failed: %v", err)
-		}
+		sch := compile(0)
+		// The tightest limit must never change the verdict.
+		capped := compile(1)
 		for _, test := range group.Tests {
 			t.Logf("    %s", test.Description)
 			err := sch.Validate(test.Data)
@@ -91,9 +98,8 @@ func testFile(t *testing.T, suite, fpath string, draft *jsonschema.Draft) {
 					t.Logf("basic: %s", string(basic))
 				}
 			}
-			// The tightest limit must never change the verdict.
-			if _, upToErr := sch.ValidateUpTo(test.Data, 1); (upToErr == nil) != test.Valid {
-				t.Errorf("        ValidateUpTo(1) valid: got %v, want %v", upToErr == nil, test.Valid)
+			if limitErr := capped.Validate(test.Data); (limitErr == nil) != test.Valid {
+				t.Errorf("        MaxErrors(1) valid: got %v, want %v", limitErr == nil, test.Valid)
 			}
 			if got := err == nil; got != test.Valid {
 				t.Errorf("        valid: got %v, want %v", got, test.Valid)
