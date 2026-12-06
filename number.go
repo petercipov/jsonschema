@@ -25,6 +25,16 @@ const maxNumberTokenLen = 4096
 // 1e308), and reading a number at the limit costs microseconds.
 const maxNumberExponent = 4096
 
+// ReadNumber reads a number from a value being checked, the way the
+// library's own rules read one: a json.Number, or a Go number. It refuses a
+// json.Number too long to read, or with an exponent too large, before doing
+// any costly work: the error is a *kind.InvalidNumberLength or a
+// *kind.LargeNumber. A plug-in, such as a format, uses it so it never needs
+// its own copy of the limits.
+func ReadNumber(v any) (*big.Rat, ErrorKind) {
+	return readNumber(v)
+}
+
 // readNumber turns a number from the value being checked into a big.Rat. It
 // refuses a json.Number token too long or with too large an exponent, before
 // doing any costly work. Every place that reads a number from the value goes
